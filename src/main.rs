@@ -14,6 +14,24 @@ use std::sync::Arc;
 static MENU_QUIT: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
 #[cfg(target_os = "macos")]
+static DASHBOARD_URL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+#[cfg(target_os = "macos")]
+extern "C" fn open_menu_dashboard() {
+    if let Some(url) = DASHBOARD_URL.get() {
+        open_dashboard(url);
+    }
+}
+
+fn open_dashboard(url: &str) {
+    let _ = Command::new("/usr/bin/open")
+        .arg(url)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+#[cfg(target_os = "macos")]
 extern "C" fn request_menu_quit() {
     MENU_QUIT.notify_one();
 }
@@ -22,7 +40,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_os = "macos")]
     {
         unsafe extern "C" {
-            fn bridge_run_menu_bar(request_quit: extern "C" fn());
+            fn bridge_run_menu_bar(open_dashboard: extern "C" fn(), request_quit: extern "C" fn());
         }
 
         std::thread::spawn(|| {
@@ -36,7 +54,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             std::process::exit(code);
         });
         // AppKit's event loop must run on the main thread.
-        unsafe { bridge_run_menu_bar(request_menu_quit) };
+        unsafe { bridge_run_menu_bar(open_menu_dashboard, request_menu_quit) };
         Ok(())
     }
     #[cfg(not(target_os = "macos"))]
@@ -59,12 +77,11 @@ async fn run_bridge() -> Result<(), Box<dyn std::error::Error>> {
     let url = format!("http://{address}");
     println!("Zotero Cloud Bridge: {url}");
 
+    #[cfg(target_os = "macos")]
+    let _ = DASHBOARD_URL.set(url.clone());
+
     if cfg!(target_os = "macos") && !std::env::args_os().any(|arg| arg == "--no-browser") {
-        let _ = Command::new("/usr/bin/open")
-            .arg(&url)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+        open_dashboard(&url);
     }
 
     let result = axum::serve(
